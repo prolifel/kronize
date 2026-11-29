@@ -80,6 +80,16 @@ func CreateJob(database *sql.DB, sched *scheduler.Scheduler, scriptsDir string) 
 			jsonError(w, http.StatusBadRequest, "name, cron_expression, and python_code required")
 			return
 		}
+		runnerImg, err := db.GetRunnerImageByID(database, req.ImageID)
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, "invalid image_id")
+			return
+		}
+		if err := model.ValidateRunnerImageRef(runnerImg.Image); err != nil {
+			slog.Warn("rejected job creation with forbidden runner image", "user_id", userID, "role", role, "image_id", req.ImageID, "image", runnerImg.Image, "error", err)
+			jsonError(w, http.StatusBadRequest, "runner image is not permitted")
+			return
+		}
 		mappings, err := model.ParseAndValidateHostMappings(req.HostMappings)
 		if err != nil {
 			slog.Warn("rejected job creation with invalid host_mappings", "user_id", userID, "role", role, "error", err)
@@ -230,6 +240,18 @@ func UpdateJob(database *sql.DB, sched *scheduler.Scheduler, scriptsDir string) 
 			if role != "admin" && len(envVars) > 0 {
 				slog.Warn("forbidden non-admin job update with env_vars", "job_id", id, "user_id", userID, "role", role, "env_count", len(envVars))
 				jsonError(w, http.StatusForbidden, "only admins can configure env_vars")
+				return
+			}
+		}
+		if req.ImageID != nil {
+			runnerImg, err := db.GetRunnerImageByID(database, *req.ImageID)
+			if err != nil {
+				jsonError(w, http.StatusBadRequest, "invalid image_id")
+				return
+			}
+			if err := model.ValidateRunnerImageRef(runnerImg.Image); err != nil {
+				slog.Warn("rejected job update with forbidden runner image", "job_id", id, "user_id", userID, "role", role, "image_id", *req.ImageID, "image", runnerImg.Image, "error", err)
+				jsonError(w, http.StatusBadRequest, "runner image is not permitted")
 				return
 			}
 		}

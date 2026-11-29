@@ -31,6 +31,11 @@ func TestRunnerImageHandlerRejectsSSRFRefs(t *testing.T) {
 
 	for _, img := range []string{
 		"127.0.0.1:8080/x:v1",
+		"127.1:443/x:v1",
+		"2130706433:443/x:v1",
+		"0177.0.0.1:443/x:v1",
+		"127.0.0.1.nip.io/x:v1",
+		"10.0.0.1.nip.io/x:v1",
 		"host.docker.internal:8080/x:v1",
 		"172.19.0.1:2375/x:v1",
 		"localhost:5000/x:v1",
@@ -55,5 +60,23 @@ func TestRunnerImageHandlerRejectsSSRFRefs(t *testing.T) {
 	r.ServeHTTP(rr, authenticatedRequest(secret, admin.ID, admin.Username, "admin", http.MethodPut, "/api/runners/1", `{"image":"host.docker.internal:22/x:v1"}`))
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("PUT /api/runners/1 SSRF = %d, want 400: %s", rr.Code, rr.Body.String())
+	}
+
+	// Legacy invalid runner image stored in DB cannot be bound to a new job.
+	legacyImg, err := db.CreateRunnerImage(d, model.CreateRunnerImageRequest{
+		Name:  "legacy-ssrf",
+		Image: "127.0.0.1:8080/x:v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := createHandlerTestUser(t, d, "normaluser", "password-123")
+	jobRouter := chi.NewRouter()
+	jobRouter.Use(auth.Middleware(secret))
+	jobRouter.Post("/api/jobs", CreateJob(d, nil, t.TempDir()))
+	rr = httptest.NewRecorder()
+	jobRouter.ServeHTTP(rr, authenticatedRequest(secret, user.ID, user.Username, "user", http.MethodPost, "/api/jobs", `{"name":"legacy","cron_expression":"0 0 1 * *","image_id":`+itoa(legacyImg.ID)+`,"python_code":"print(1)"}`))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/jobs with legacy SSRF runner = %d, want 400: %s", rr.Code, rr.Body.String())
 	}
 }

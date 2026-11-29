@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,9 +29,67 @@ type UpdateRunnerImageRequest struct {
 	Description *string `json:"description,omitempty"`
 }
 
-// ValidateRunnerImageRef validates a Docker image reference and blocks SSRF-prone
-// registry targets (IP literals, loopback/private/internal hosts, and non-443 ports).
-// If ALLOWED_RUNNER_REGISTRIES is set (comma-separated), the registry host must match it.
+var defaultAllowedRegistries = map[string]bool{
+	"docker.io":            true,
+	"index.docker.io":      true,
+	"registry-1.docker.io": true,
+	"ghcr.io":              true,
+	"quay.io":              true,
+	"gcr.io":               true,
+	"cr.prolifel.com":      true,
+}
+
+// isNumericIPAlias detects decimal (2130706433), short (127.1), octal (0177.0.0.1),
+// or hex (0x7f.0.0.1) IPv4 aliases that net.ParseIP does not recognize.
+func isNumericIPAlias(host string) bool {
+	parts := strings.Split(host, ".")
+	if len(parts) == 0 || len(parts) > 4 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		if _, err := strconv.ParseUint(p, 0, 32); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func allowedRegistrySet() map[string]bool {
+	if allowed := strings.TrimSpace(os.Getenv("ALLOWED_RUNNER_REGISTRIES")); allowed != "" {
+		set := make(map[string]bool)
+		for _, entry := range strings.Split(allowed, ",") {
+			h := strings.ToLower(strings.TrimSpace(entry))
+			if h != "" {
+				set[h] = true
+			}
+		}
+		return set
+	}
+	set := make(map[string]bool, len(defaultAllowedRegistries)+1)
+	for k, v := range defaultAllowedRegistries {
+		set[k] = v
+	}
+	if regURL := strings.TrimSpace(os.Getenv("REGISTRY_URL")); regURL != "" {
+		regURL = strings.TrimPrefix(regURL, "https://")
+		regURL = strings.TrimPrefix(regURL, "http://")
+		if idx := strings.IndexByte(regURL, '/'); idx != -1 {
+			regURL = regURL[:idx]
+		}
+		if h, _, err := net.SplitHostPort(regURL); err == nil {
+			regURL = h
+		}
+		if regURL != "" {
+			set[strings.ToLower(regURL)] = true
+		}
+	}
+	return set
+}
+
+// ValidateRunnerImageRef validates a Docker image reference and enforces a strict
+// registry allow-list while blocking IP literals/aliases, internal hosts, and non-443 ports.
 func ValidateRunnerImageRef(ref string) error {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -53,7 +112,6 @@ func ValidateRunnerImageRef(ref string) error {
 		host := registry
 		port := ""
 		if strings.HasPrefix(registry, "[") {
-			// IPv6 literal like [::1] or [::1]:8080
 			return fmt.Errorf("IP literal registry hosts are forbidden")
 		}
 		if h, p, err := net.SplitHostPort(registry); err == nil {
@@ -71,7 +129,7 @@ func ValidateRunnerImageRef(ref string) error {
 		if lowerHost == "" {
 			return fmt.Errorf("empty registry host")
 		}
-		if net.ParseIP(lowerHost) != nil {
+		if net.ParseIP(lowerHost) != nil || isNumericIPAlias(lowerHost) {
 			return fmt.Errorf("IP literal registry host %q is forbidden", host)
 		}
 		if lowerHost == "localhost" ||
@@ -81,17 +139,8 @@ func ValidateRunnerImageRef(ref string) error {
 			return fmt.Errorf("internal/local registry host %q is forbidden", host)
 		}
 
-		if allowed := strings.TrimSpace(os.Getenv("ALLOWED_RUNNER_REGISTRIES")); allowed != "" {
-			matched := false
-			for _, entry := range strings.Split(allowed, ",") {
-				if strings.EqualFold(strings.TrimSpace(entry), lowerHost) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return fmt.Errorf("registry %q is not in ALLOWED_RUNNER_REGISTRIES", host)
-			}
+		if !allowedRegistrySet()[lowerHost] {
+			return fmt.Errorf("registry %q is not in the allowed runner registries", host)
 		}
 	}
 
