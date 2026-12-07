@@ -60,12 +60,12 @@ func TestCreateJobHostMappingsAndEnvRestrictions(t *testing.T) {
 		t.Fatalf("user mounting safe path got %d, want 403: %s", rr.Code, rr.Body.String())
 	}
 
-	// 3. Regular user trying to set custom env_vars -> 403 Forbidden
+	// 3. Regular user setting custom env_vars -> 201 Created
 	rr = httptest.NewRecorder()
-	body = `{"name":"poc","cron_expression":"0 0 1 * *","image_id":` + imgStr + `,"python_code":"print(1)","env_vars":"{\"FOO\":\"bar\"}","host_mappings":"[]"}`
+	body = `{"name":"user-env","cron_expression":"0 0 1 * *","image_id":` + imgStr + `,"python_code":"print(1)","env_vars":"{\"FOO\":\"bar\"}","host_mappings":"[]"}`
 	r.ServeHTTP(rr, authenticatedRequest(secret, user.ID, user.Username, "user", http.MethodPost, "/api/jobs", body))
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("user setting env_vars got %d, want 403: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("user setting env_vars got %d, want 201: %s", rr.Code, rr.Body.String())
 	}
 
 	// 4. Regular user with empty host_mappings and empty env_vars -> 201 Created
@@ -121,10 +121,10 @@ func TestUpdateJobHostMappingsAndEnvRestrictions(t *testing.T) {
 		t.Fatalf("user updating host_mappings got %d, want 403: %s", rr.Code, rr.Body.String())
 	}
 
-	// User updating env_vars -> 403 Forbidden
+	// User updating env_vars -> 200 OK
 	rr = httptest.NewRecorder()
 	r.ServeHTTP(rr, authenticatedRequest(secret, user.ID, user.Username, "user", http.MethodPut, "/api/jobs/1", `{"env_vars":"{\"SECRET\":\"1\"}"}`))
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("user updating env_vars got %d, want 403: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("user updating env_vars got %d, want 200: %s", rr.Code, rr.Body.String())
 	}
 }

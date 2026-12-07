@@ -101,9 +101,9 @@ func CreateJob(database *sql.DB, sched *scheduler.Scheduler, scriptsDir string) 
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if role != "admin" && (len(mappings) > 0 || len(envVars) > 0) {
-			slog.Warn("forbidden non-admin job creation with host_mappings or env_vars", "user_id", userID, "role", role, "mappings_count", len(mappings), "env_count", len(envVars))
-			jsonError(w, http.StatusForbidden, "only admins can configure host_mappings or env_vars")
+		if role != "admin" && len(mappings) > 0 {
+			slog.Warn("forbidden non-admin job creation with host_mappings", "user_id", userID, "role", role, "mappings_count", len(mappings))
+			jsonError(w, http.StatusForbidden, "only admins can configure host_mappings")
 			return
 		}
 		job, err := db.CreateJob(database, req, userID)
@@ -232,14 +232,8 @@ func UpdateJob(database *sql.DB, sched *scheduler.Scheduler, scriptsDir string) 
 			}
 		}
 		if req.EnvVars != nil {
-			envVars, err := model.ParseAndValidateEnvVars(*req.EnvVars)
-			if err != nil {
+			if _, err := model.ParseAndValidateEnvVars(*req.EnvVars); err != nil {
 				jsonError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if role != "admin" && len(envVars) > 0 {
-				slog.Warn("forbidden non-admin job update with env_vars", "job_id", id, "user_id", userID, "role", role, "env_count", len(envVars))
-				jsonError(w, http.StatusForbidden, "only admins can configure env_vars")
 				return
 			}
 		}
